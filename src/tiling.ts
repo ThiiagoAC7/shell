@@ -466,8 +466,6 @@ export class Tiler {
                 resize(mov2, callback);
 
                 ext.auto_tiler.forest.arrange(ext, fork.workspace);
-
-                ext.register_fn(() => ext.set_overlay(window.rect()));
             }
         }
     }
@@ -475,7 +473,9 @@ export class Tiler {
     overlay_watch(ext: Ext, window: window.ShellWindow) {
         ext.register_fn(() => {
             if (window) {
-                ext.set_overlay(window.rect());
+                if (!ext.auto_tiler?.attached.contains(window.entity)) {
+                    ext.set_overlay(window.rect());
+                }
                 window.activate(false);
             }
         });
@@ -793,7 +793,7 @@ export class Tiler {
                     }
                 }
 
-                if (!tree_swapped) {
+                if (!tree_swapped && (!ext.auto_tiler || !ext.auto_tiler.attached.contains(meta.entity))) {
                     ext.size_signals_block(meta);
                     const meta_entity = this.window;
                     meta.move(ext, ext.overlay, () => {

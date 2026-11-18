@@ -298,7 +298,10 @@ export class Ext extends Ecs.System<ExtEvent> {
                     const { x, y, width, height } = movement;
 
                     window.meta.move_resize_frame(true, x, y, width, height);
-                    window.meta.move_frame(true, x, y);
+
+                    if (this.tiler.window && Ecs.entity_eq(this.tiler.window, window.entity)) {
+                        this.set_overlay(Rect.Rectangle.from_meta(movement));
+                    }
 
                     const fork = this.auto_tiler?.get_parent_fork(window.entity);
                     this.monitors.insert(

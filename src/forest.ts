@@ -106,7 +106,7 @@ export class Forest extends Ecs.World {
             if (ext.tiler.window) {
                 if (Ecs.entity_eq(ext.tiler.window, entity)) {
                     on_complete = () => {
-                        ext.set_overlay(window.rect());
+                        ext.set_overlay(r.rect);
 
                         if (!window.actor_exists()) return;
                     };
