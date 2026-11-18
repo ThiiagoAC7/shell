@@ -300,7 +300,11 @@ export class Ext extends Ecs.System<ExtEvent> {
                     window.meta.move_resize_frame(true, x, y, width, height);
                     window.meta.move_frame(true, x, y);
 
-                    this.monitors.insert(window.entity, [win.meta.get_monitor(), win.workspace_id()]);
+                    const fork = this.auto_tiler?.get_parent_fork(window.entity);
+                    this.monitors.insert(
+                        window.entity,
+                        fork ? [fork.monitor, fork.workspace] : [win.meta.get_monitor(), win.workspace_id()],
+                    );
 
                     if (win.activate_after_move) {
                         win.activate_after_move = false;
@@ -1297,16 +1301,24 @@ export class Ext extends Ecs.System<ExtEvent> {
         const next_monitor = Tiling.locate_monitor(win, direction);
 
         if (next_monitor !== null) {
+            const next_mon = next_monitor[0];
             if (this.auto_tiler && !this.is_floating(win)) {
+                const next_ws = this.should_ignore_workspace(next_mon)
+                    ? 0
+                    : this.should_ignore_workspace(prev_monitor)
+                    ? this.active_workspace()
+                    : win.workspace_id();
+
                 win.ignore_detach = true;
                 this.auto_tiler.detach_window(this, win.entity);
-                this.auto_tiler.attach_to_workspace(this, win, [next_monitor[0], win.workspace_id()]);
+                this.monitors.insert(win.entity, [next_mon, next_ws]);
+                this.auto_tiler.attach_to_workspace(this, win, [next_mon, next_ws]);
             } else {
-                this.workspace_window_move(win, prev_monitor, next_monitor[0]);
+                this.workspace_window_move(win, prev_monitor, next_mon);
             }
-        }
 
-        win.activate_after_move = true;
+            win.activate_after_move = true;
+        }
     }
 
     /** Moves the focused window across workspaces and displays */
@@ -1726,6 +1738,7 @@ export class Ext extends Ecs.System<ExtEvent> {
     /** Handle workspace change events */
     on_workspace_changed(win: Window.ShellWindow) {
         if (this.auto_tiler && !this.contains_tag(win.entity, Tags.Floating)) {
+            if (this.movements.contains(win.entity)) return;
             const id = this.workspace_id(win);
             const prev_id = this.monitors.get(win.entity);
             if (!prev_id || id[0] != prev_id[0] || id[1] != prev_id[1]) {

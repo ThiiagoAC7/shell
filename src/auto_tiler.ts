@@ -679,7 +679,14 @@ export class AutoTiler {
             return Err('focused window is not attached');
         }
 
-        return onto.meta.get_monitor() == win.meta.get_monitor() && onto.workspace_id() == win.workspace_id()
+        const mon = win.meta.get_monitor();
+        const ws = win.workspace_id();
+        const fork = this.get_parent_fork(onto.entity);
+        return onto.meta.get_monitor() == mon &&
+            onto.workspace_id() == ws &&
+            fork !== null &&
+            fork.monitor === mon &&
+            fork.workspace === ws
             ? Ok(onto)
             : Err('window is not on the same monitor or workspace');
     }

@@ -22,13 +22,17 @@ export class GLibExecutor<T> implements Executor<T> {
         if (this.#event_loop) return;
 
         this.#event_loop = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            while (this.#events.length > 0) {
+            for (let count = this.#events.length; count > 0; count -= 1) {
                 const next = this.#events.pop();
                 if (next) system.run(next);
             }
 
-            this.#event_loop = null;
-            return false;
+            if (this.#events.length === 0) {
+                this.#event_loop = null;
+                return false;
+            }
+
+            return true;
         });
     }
 }

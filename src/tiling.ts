@@ -595,9 +595,11 @@ export class Tiler {
                     }
                 }
             } else {
+                const next_ws = ext.should_ignore_workspace(move_to) ? 0 : ext.active_workspace();
                 focused.ignore_detach = true;
                 at.detach_window(ext, focused.entity);
-                at.attach_to_workspace(ext, focused, [move_to, ext.active_workspace()]);
+                ext.monitors.insert(focused.entity, [move_to, next_ws]);
+                at.attach_to_workspace(ext, focused, [move_to, next_ws]);
                 watching = focused;
             }
         }
