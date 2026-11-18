@@ -1,26 +1,69 @@
 import Gtk from 'gi://Gtk';
-
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 const Settings = Gio.Settings;
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import * as settings from './settings.js';
 import * as log from './log.js';
 import * as focus from './focus.js';
+import { get_current_path } from './paths.js';
+
+const SHORTCUT_KEYS: Array<[string, string]> = [
+    ['toggle-tiling', 'Toggle Auto-Tiling'],
+    ['toggle-floating', 'Toggle Floating Window'],
+    ['tile-orientation', 'Toggle Orientation (Global)'],
+    ['toggle-stacking-global', 'Toggle Stacking (Global)'],
+    ['tile-enter', 'Enter Tiling Management Mode'],
+    ['tile-accept', 'Accept Tiling Changes'],
+    ['tile-reject', 'Reject Tiling Changes'],
+    ['management-orientation', 'Toggle Orientation (In Mode)'],
+    ['toggle-stacking', 'Toggle Stacking (In Mode)'],
+    ['focus-left', 'Focus Left'],
+    ['focus-down', 'Focus Down'],
+    ['focus-up', 'Focus Up'],
+    ['focus-right', 'Focus Right'],
+    ['tile-move-left', 'Move Left (In Mode)'],
+    ['tile-move-down', 'Move Down (In Mode)'],
+    ['tile-move-up', 'Move Up (In Mode)'],
+    ['tile-move-right', 'Move Right (In Mode)'],
+    ['tile-move-left-global', 'Move Left (Global)'],
+    ['tile-move-down-global', 'Move Down (Global)'],
+    ['tile-move-up-global', 'Move Up (Global)'],
+    ['tile-move-right-global', 'Move Right (Global)'],
+    ['tile-resize-left', 'Resize Left (In Mode)'],
+    ['tile-resize-down', 'Resize Down (In Mode)'],
+    ['tile-resize-up', 'Resize Up (In Mode)'],
+    ['tile-resize-right', 'Resize Right (In Mode)'],
+    ['tile-swap-left', 'Swap Left (In Mode)'],
+    ['tile-swap-down', 'Swap Down (In Mode)'],
+    ['tile-swap-up', 'Swap Up (In Mode)'],
+    ['tile-swap-right', 'Swap Right (In Mode)'],
+    ['pop-workspace-up', 'Move Window to Upper Workspace'],
+    ['pop-workspace-down', 'Move Window to Lower Workspace'],
+    ['pop-monitor-left', 'Move Window to Left Monitor'],
+    ['pop-monitor-right', 'Move Window to Right Monitor'],
+    ['pop-monitor-up', 'Move Window to Upper Monitor'],
+    ['pop-monitor-down', 'Move Window to Lower Monitor'],
+];
 
 interface AppWidgets {
-    fullscreen_launcher: any;
-    stacking_with_mouse: any;
+    active_hint: any;
+    border_width: any;
+    border_radius: any;
+    hint_color_entry: any;
+    hint_color_button: any;
+    exceptions_button: any;
     inner_gap: any;
-    mouse_cursor_follows_active_window: any;
     outer_gap: any;
-    show_skip_taskbar: any;
     smart_gaps: any;
     snap_to_grid: any;
-    window_titles: any;
+    show_skip_taskbar: any;
+    mouse_cursor_follows_active_window: any;
     mouse_cursor_focus_position: any;
     log_level: any;
     max_window_width: any;
+    shortcut_entries: Map<string, any>;
 }
 
 export default class PopShellPreferences extends ExtensionPreferences {
@@ -29,23 +72,69 @@ export default class PopShellPreferences extends ExtensionPreferences {
         let dialog = settings_dialog_new();
         if (dialog.show_all) {
             dialog.show_all();
-        } else {
+        } else if (dialog.show) {
             dialog.show();
         }
-        log.debug(JSON.stringify(dialog));
         return dialog;
     }
 }
 
-function settings_dialog_new(): Gtk.Container {
-    let [app, grid] = settings_dialog_view();
+function settings_dialog_new(): Gtk.Widget {
+    let [app, container] = settings_dialog_view();
 
     let ext = new settings.ExtensionSettings();
 
-    app.window_titles.set_active(ext.show_title());
-    app.window_titles.connect('state-set', (_widget: any, state: boolean) => {
-        ext.set_show_title(state);
+    app.active_hint.set_active(ext.active_hint());
+    app.active_hint.connect('state-set', (_widget: any, state: boolean) => {
+        ext.set_active_hint(state);
         Settings.sync();
+    });
+
+    app.border_width.set_text(String(ext.active_hint_border_width()));
+    app.border_width.connect('activate', (widget: any) => {
+        let parsed = parseInt((widget.get_text() as string).trim(), 10);
+        if (!isNaN(parsed)) {
+            ext.set_active_hint_border_width(Math.min(Math.max(0, parsed), 30));
+            Settings.sync();
+        }
+    });
+
+    app.border_radius.set_text(String(ext.active_hint_border_radius()));
+    app.border_radius.connect('activate', (widget: any) => {
+        let parsed = parseInt((widget.get_text() as string).trim(), 10);
+        if (!isNaN(parsed)) {
+            ext.set_active_hint_border_radius(Math.min(Math.max(0, parsed), 30));
+            Settings.sync();
+        }
+    });
+
+    app.hint_color_entry.set_text(ext.hint_color_rgba());
+    app.hint_color_entry.connect('activate', (widget: any) => {
+        ext.set_hint_color_rgba((widget.get_text() as string).trim());
+        widget.set_text(ext.hint_color_rgba());
+        Settings.sync();
+    });
+
+    app.hint_color_button.connect('clicked', () => {
+        let path = get_current_path() + '/color_dialog/main.js';
+        GLib.spawn_command_line_async(`gjs --module ${path}`);
+    });
+
+    ext.ext.connect('changed', (_: any, key: string) => {
+        if (key === 'hint-color-rgba') {
+            app.hint_color_entry.set_text(ext.hint_color_rgba());
+        } else if (key === 'active-hint-border-width') {
+            app.border_width.set_text(String(ext.active_hint_border_width()));
+        } else if (key === 'active-hint-border-radius') {
+            app.border_radius.set_text(String(ext.active_hint_border_radius()));
+        } else if (key === 'active-hint') {
+            app.active_hint.set_active(ext.active_hint());
+        }
+    });
+
+    app.exceptions_button.connect('clicked', () => {
+        let path = get_current_path() + '/floating_exceptions/main.js';
+        GLib.spawn_command_line_async(`gjs --module ${path}`);
     });
 
     app.snap_to_grid.set_active(ext.snap_to_grid());
@@ -62,7 +151,7 @@ function settings_dialog_new(): Gtk.Container {
 
     app.outer_gap.set_text(String(ext.gap_outer()));
     app.outer_gap.connect('activate', (widget: any) => {
-        let parsed = parseInt((widget.get_text() as string).trim());
+        let parsed = parseInt((widget.get_text() as string).trim(), 10);
         if (!isNaN(parsed)) {
             ext.set_gap_outer(parsed);
             Settings.sync();
@@ -71,7 +160,7 @@ function settings_dialog_new(): Gtk.Container {
 
     app.inner_gap.set_text(String(ext.gap_inner()));
     app.inner_gap.connect('activate', (widget: any) => {
-        let parsed = parseInt((widget.get_text() as string).trim());
+        let parsed = parseInt((widget.get_text() as string).trim(), 10);
         if (!isNaN(parsed)) {
             ext.set_gap_inner(parsed);
             Settings.sync();
@@ -102,154 +191,153 @@ function settings_dialog_new(): Gtk.Container {
         ext.set_mouse_cursor_focus_location(active_id);
     });
 
-    app.fullscreen_launcher.set_active(ext.fullscreen_launcher());
-    app.fullscreen_launcher.connect('state-set', (_widget: any, state: boolean) => {
-        ext.set_fullscreen_launcher(state);
-        Settings.sync();
-    });
-
-    app.stacking_with_mouse.set_active(ext.stacking_with_mouse());
-    app.stacking_with_mouse.connect('state-set', (_widget: any, state: boolean) => {
-        ext.set_stacking_with_mouse(state);
-        Settings.sync();
-    });
-
     app.max_window_width.set_text(String(ext.max_window_width()));
     app.max_window_width.connect('activate', (widget: any) => {
-        let parsed = parseInt((widget.get_text() as string).trim());
+        let parsed = parseInt((widget.get_text() as string).trim(), 10);
         if (!isNaN(parsed)) {
             ext.set_max_window_width(parsed);
             Settings.sync();
         }
     });
 
-    return grid;
+    for (const [key, entry] of app.shortcut_entries) {
+        entry.set_text(ext.ext.get_strv(key).join(', '));
+        entry.connect('activate', (widget: any) => {
+            const raw = (widget.get_text() as string).trim();
+            const bindings = raw
+                ? raw
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                : [];
+            ext.ext.set_strv(key, bindings);
+            Settings.sync();
+        });
+    }
+
+    return container;
 }
 
-function settings_dialog_view(): [AppWidgets, Gtk.Container] {
+function settings_dialog_view(): [AppWidgets, Gtk.Widget] {
     const grid = new Gtk.Grid({
         column_spacing: 12,
         row_spacing: 12,
-        margin_start: 10,
-        margin_end: 10,
-        margin_bottom: 10,
-        margin_top: 10,
+        margin_start: 16,
+        margin_end: 16,
+        margin_bottom: 16,
+        margin_top: 16,
     });
 
-    const win_label = new Gtk.Label({
-        label: 'Show Window Titles',
-        xalign: 0.0,
-        hexpand: true,
-    });
-
-    const snap_label = new Gtk.Label({
-        label: 'Snap to Grid (Floating Mode)',
-        xalign: 0.0,
-    });
-
-    const smart_label = new Gtk.Label({
-        label: 'Smart Gaps',
-        xalign: 0.0,
-    });
-
-    const show_skip_taskbar_label = new Gtk.Label({
-        label: 'Show Minimize to Tray Windows',
-        xalign: 0.0,
-    });
-
-    const mouse_cursor_follows_active_window_label = new Gtk.Label({
-        label: 'Mouse Cursor Follows Active Window',
-        xalign: 0.0,
-    });
-
-    const fullscreen_launcher_label = new Gtk.Label({
-        label: 'Allow launcher over fullscreen window',
-        xalign: 0.0,
-    });
-
-    const stacking_with_mouse = new Gtk.Label({
-        label: 'Allow stacking with mouse',
-        xalign: 0.0,
-    });
-
-    const max_window_width_label = new Gtk.Label({
-        label: 'Max window width (in pixels); 0 to disable',
-        xalign: 0.0,
-    });
-
-    const [inner_gap, outer_gap] = gaps_section(grid, 9);
-
-    const settings = {
-        inner_gap,
-        outer_gap,
-        fullscreen_launcher: new Gtk.Switch({ halign: Gtk.Align.END }),
-        stacking_with_mouse: new Gtk.Switch({ halign: Gtk.Align.END }),
-        smart_gaps: new Gtk.Switch({ halign: Gtk.Align.END }),
-        snap_to_grid: new Gtk.Switch({ halign: Gtk.Align.END }),
-        window_titles: new Gtk.Switch({ halign: Gtk.Align.END }),
-        show_skip_taskbar: new Gtk.Switch({ halign: Gtk.Align.END }),
-        mouse_cursor_follows_active_window: new Gtk.Switch({ halign: Gtk.Align.END }),
-        mouse_cursor_focus_position: build_combo(grid, 7, focus.FocusPosition, 'Mouse Cursor Focus Position'),
-        log_level: build_combo(grid, 8, log.LOG_LEVELS, 'Log Level'),
-        max_window_width: number_entry(),
+    let row = 0;
+    const attach_row = (label_text: string, widget: any, indent: number = 0) => {
+        const lbl = new Gtk.Label({
+            label: label_text,
+            xalign: 0.0,
+            hexpand: true,
+            margin_start: indent,
+        });
+        grid.attach(lbl, 0, row, 1, 1);
+        grid.attach(widget, 1, row, 1, 1);
+        row += 1;
     };
 
-    grid.attach(win_label, 0, 0, 1, 1);
-    grid.attach(settings.window_titles, 1, 0, 1, 1);
+    const active_hint = new Gtk.Switch({ halign: Gtk.Align.END });
+    const border_width = number_entry();
+    const border_radius = number_entry();
+    const hint_color_entry = new Gtk.Entry();
+    const hint_color_button = new Gtk.Button({ label: 'Pick Color…' });
+    const exceptions_button = new Gtk.Button({ label: 'Manage Exceptions…', halign: Gtk.Align.END });
 
-    grid.attach(snap_label, 0, 1, 1, 1);
-    grid.attach(settings.snap_to_grid, 1, 1, 1, 1);
+    const color_box = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    if ((color_box as any).append) {
+        (color_box as any).append(hint_color_entry);
+        (color_box as any).append(hint_color_button);
+    } else {
+        color_box.add(hint_color_entry);
+        color_box.add(hint_color_button);
+    }
 
-    grid.attach(smart_label, 0, 2, 1, 1);
-    grid.attach(settings.smart_gaps, 1, 2, 1, 1);
+    attach_row('Show Active Hint', active_hint);
+    attach_row('Active Border Width (px)', border_width);
+    attach_row('Active Border Radius (px)', border_radius);
+    attach_row('Active Hint Color (RGBA)', color_box);
+    attach_row('Floating Window Exceptions', exceptions_button);
 
-    grid.attach(fullscreen_launcher_label, 0, 3, 1, 1);
-    grid.attach(settings.fullscreen_launcher, 1, 3, 1, 1);
+    const smart_gaps = new Gtk.Switch({ halign: Gtk.Align.END });
+    const inner_gap = number_entry();
+    const outer_gap = number_entry();
 
-    grid.attach(stacking_with_mouse, 0, 4, 1, 1);
-    grid.attach(settings.stacking_with_mouse, 1, 4, 1, 1);
+    const gaps_header = new Gtk.Label({ label: 'Gaps (in pixels)', xalign: 0.0 });
+    grid.attach(gaps_header, 0, row, 1, 1);
+    row += 1;
+    attach_row('Inner', inner_gap, 24);
+    attach_row('Outer', outer_gap, 24);
+    attach_row('Smart Gaps', smart_gaps);
 
-    grid.attach(show_skip_taskbar_label, 0, 5, 1, 1);
-    grid.attach(settings.show_skip_taskbar, 1, 5, 1, 1);
+    const snap_to_grid = new Gtk.Switch({ halign: Gtk.Align.END });
+    const show_skip_taskbar = new Gtk.Switch({ halign: Gtk.Align.END });
+    const mouse_cursor_follows_active_window = new Gtk.Switch({ halign: Gtk.Align.END });
+    const max_window_width = number_entry();
 
-    grid.attach(mouse_cursor_follows_active_window_label, 0, 6, 1, 1);
-    grid.attach(settings.mouse_cursor_follows_active_window, 1, 6, 1, 1);
+    attach_row('Snap to Grid (Floating Mode)', snap_to_grid);
+    attach_row('Show Minimize to Tray Windows', show_skip_taskbar);
+    attach_row('Mouse Cursor Follows Active Window', mouse_cursor_follows_active_window);
 
-    grid.attach(max_window_width_label, 0, 12, 1, 1);
-    grid.attach(settings.max_window_width, 1, 12, 1, 1);
+    const mouse_cursor_focus_position = build_combo(grid, row, focus.FocusPosition, 'Mouse Cursor Focus Position');
+    row += 1;
+    const log_level = build_combo(grid, row, log.LOG_LEVELS, 'Log Level');
+    row += 1;
 
-    return [settings, grid];
-}
+    attach_row('Max Window Width (px, 0 to disable)', max_window_width);
 
-function gaps_section(grid: any, top: number): [any, any] {
-    let outer_label = new Gtk.Label({
-        label: 'Outer',
+    const shortcuts_header = new Gtk.Label({
+        label: 'Shortcuts (comma-separated, press Enter to save)',
         xalign: 0.0,
-        margin_start: 24,
+        margin_top: 12,
     });
+    grid.attach(shortcuts_header, 0, row, 2, 1);
+    row += 1;
 
-    let outer_entry = number_entry();
+    const shortcut_entries = new Map<string, any>();
+    for (const [key, title] of SHORTCUT_KEYS) {
+        const entry = new Gtk.Entry();
+        shortcut_entries.set(key, entry);
+        attach_row(title, entry, 12);
+    }
 
-    let inner_label = new Gtk.Label({
-        label: 'Inner',
-        xalign: 0.0,
-        margin_start: 24,
+    const scroller: any = new Gtk.ScrolledWindow({
+        hexpand: true,
+        vexpand: true,
+        min_content_height: 520,
+        min_content_width: 560,
     });
+    if (scroller.set_child) {
+        scroller.set_child(grid);
+    } else {
+        scroller.add(grid);
+    }
 
-    let inner_entry = number_entry();
-
-    let section_label = new Gtk.Label({
-        label: 'Gaps (in pixels)',
-        xalign: 0.0,
-    });
-
-    grid.attach(section_label, 0, top, 1, 1);
-    grid.attach(outer_label, 0, top + 1, 1, 1);
-    grid.attach(outer_entry, 1, top + 1, 1, 1);
-    grid.attach(inner_label, 0, top + 2, 1, 1);
-    grid.attach(inner_entry, 1, top + 2, 1, 1);
-
-    return [inner_entry, outer_entry];
+    return [
+        {
+            active_hint,
+            border_width,
+            border_radius,
+            hint_color_entry,
+            hint_color_button,
+            exceptions_button,
+            inner_gap,
+            outer_gap,
+            smart_gaps,
+            snap_to_grid,
+            show_skip_taskbar,
+            mouse_cursor_follows_active_window,
+            mouse_cursor_focus_position,
+            log_level,
+            max_window_width,
+            shortcut_entries,
+        },
+        scroller,
+    ];
 }
 
 function number_entry(): Gtk.Widget {

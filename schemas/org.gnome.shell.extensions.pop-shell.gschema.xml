@@ -13,9 +13,10 @@
             <summary>Border radius for active window hint, in pixels</summary>
         </key>
 
-        <key type="b" name="fullscreen-launcher">
-            <default>false</default>
-            <summary>Allow showing launcher above fullscreen windows</summary>
+        <key type="u" name="active-hint-border-width">
+            <default>3</default>
+            <range min="0" max="30"/>
+            <summary>Border width for active window hint, in pixels</summary>
         </key>
 
         <key type="u" name="gap-inner">
@@ -26,11 +27,6 @@
         <key type="u" name="gap-outer">
             <default>2</default>
             <summary>Gap surrounding tiled windows, in pixels</summary>
-        </key>
-
-        <key type="b" name="show-title">
-            <default>true</default>
-            <summary>Show title bars on windows with server-side decorations</summary>
         </key>
 
         <key type="b" name="show-skip-taskbar">
@@ -74,11 +70,6 @@
             <summary>Tile launched windows by default</summary>
         </key>
 
-        <key type="b" name="stacking-with-mouse">
-            <default>true</default>
-            <summary>Allow for stacking windows as a result of dragging a window with mouse</summary>
-        </key>
-
         <key type="u" name="max-window-width">
             <default>0</default>
             <summary>Maximum width of tiled windows, in pixels (0 to disable)</summary>
@@ -103,12 +94,6 @@
         <key type="as" name="focus-right">
             <default><![CDATA[['<Super>Right','<Super>KP_Right','<Super>l']]]></default>
             <summary>Focus right window</summary>
-        </key>
-
-        <!-- Launcher -->
-        <key type="as" name="activate-launcher">
-            <default><![CDATA[['<Super>slash']]]></default>
-            <summary>Search key combo</summary>
         </key>
 
         <!-- Window Management Keys -->

@@ -13,7 +13,6 @@ import * as Rect from './rectangle.js';
 import * as Settings from './settings.js';
 import * as Tiling from './tiling.js';
 import * as Window from './window.js';
-import * as launcher from './launcher.js';
 import * as auto_tiler from './auto_tiler.js';
 import * as node from './node.js';
 import * as utils from './utils.js';
@@ -22,14 +21,11 @@ import * as movement from './movement.js';
 import * as stack from './stack.js';
 import * as add_exception from './dialog_add_exception.js';
 import * as exec from './executor.js';
-import * as dbus_service from './dbus_service.js';
-import * as scheduler from './scheduler.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import type { Entity } from './ecs.js';
 import type { ExtEvent } from './events.js';
 import { Rectangle } from './rectangle.js';
 import type { Indicator } from './panel_settings.js';
-import type { Launcher } from './launcher.js';
 
 import { Fork } from './fork.js';
 
@@ -39,6 +35,7 @@ const wom = global.workspace_manager;
 
 const Movement = movement.Movement;
 
+import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
@@ -114,12 +111,6 @@ export class Ext extends Ecs.System<ExtEvent> {
 
     /** An overlay which shows a preview of where a window will be moved */
     overlay: St.Widget = new St.BoxLayout({ style_class: 'pop-shell-overlay', visible: false });
-
-    /** The application launcher, focus search, and calculator dialog */
-    window_search: Launcher = new launcher.Launcher(this);
-
-    /** DBus */
-    dbus: dbus_service.Service = new dbus_service.Service();
 
     // State
 
@@ -202,6 +193,8 @@ export class Ext extends Ecs.System<ExtEvent> {
     /** Stores windows that were focused on a workspace */
     private workspace_active: Map<number, null | Entity> = new Map();
 
+    private active_border_window: Window.ShellWindow | null = null;
+
     // Entity-component associations
 
     /** Store for stable sequences of each registered window */
@@ -264,36 +257,7 @@ export class Ext extends Ecs.System<ExtEvent> {
             });
         }
 
-        this.dbus.FocusUp = () => this.focus_up();
-        this.dbus.FocusDown = () => this.focus_down();
-        this.dbus.FocusLeft = () => this.focus_left();
-        this.dbus.FocusRight = () => this.focus_right();
-        this.dbus.Launcher = () => this.window_search.open(this);
-
-        this.dbus.WindowFocus = (window: [number, number]) => {
-            const target_window = this.windows.get(window);
-            if (target_window) {
-                target_window.activate();
-                this.on_focused(target_window);
-            }
-            this.window_search.close();
-        };
-
-        this.dbus.WindowList = (): Array<[[number, number], string, string, string]> => {
-            const wins = new Array();
-
-            for (const window of this.tab_list(Meta.TabList.NORMAL, null)) {
-                const string = window.window_app.get_id();
-                wins.push([window.entity, window.title(), window.name(this), string ? string : '']);
-            }
-
-            return wins;
-        };
-
-        this.dbus.WindowQuit = (win: [number, number]) => {
-            this.windows.get(win)?.meta.delete(global.get_current_time());
-            this.window_search.close();
-        };
+        this.update_overlay_color();
     }
 
     // System interface
@@ -341,6 +305,11 @@ export class Ext extends Ecs.System<ExtEvent> {
                     if (win.activate_after_move) {
                         win.activate_after_move = false;
                         win.activate();
+                    }
+
+                    if (win.meta.appears_focused) {
+                        win.update_border_layout();
+                        this.show_border_on_focused();
                     }
 
                     return;
@@ -593,8 +562,6 @@ export class Ext extends Ecs.System<ExtEvent> {
 
     exit_modes() {
         this.tiler.exit(this);
-        this.window_search.reset();
-        this.window_search.close();
         this.overlay.visible = false;
     }
 
@@ -771,29 +738,40 @@ export class Ext extends Ecs.System<ExtEvent> {
                 this.prev_focused = [null, window.entity];
             };
 
+            const workspace_id = this.active_workspace();
             const focused = this.focus_window();
-            if (focused && focused.same_workspace()) {
+            if (
+                focused &&
+                !this.should_ignore_workspace(focused.meta.get_monitor()) &&
+                focused.meta.get_workspace()?.index() === workspace_id
+            ) {
                 activate_window(focused);
                 return;
             }
 
-            // Activate the last-active window on workspace.
-            const workspace_id = this.active_workspace();
             const active = this.workspace_active.get(workspace_id);
             if (active) {
                 const window = this.windows.get(active);
-                if (window && window.meta.get_workspace().index() == workspace_id && !window.meta.minimized) {
+                if (
+                    window &&
+                    !this.should_ignore_workspace(window.meta.get_monitor()) &&
+                    window.meta.get_workspace()?.index() == workspace_id &&
+                    !window.meta.minimized
+                ) {
                     activate_window(window);
                     return;
                 }
             }
 
-            // If window was not found, activate the first window on workspace.
             const workspace = wom.get_workspace_by_index(workspace_id);
             if (workspace) {
                 for (const win of workspace.list_windows()) {
                     const window = this.get_window(win);
-                    if (window && !window.meta.minimized) {
+                    if (
+                        window &&
+                        !this.should_ignore_workspace(window.meta.get_monitor()) &&
+                        !window.meta.minimized
+                    ) {
                         activate_window(window);
                         return;
                     }
@@ -871,8 +849,9 @@ export class Ext extends Ecs.System<ExtEvent> {
 
     /** Triggered when a window has been focused */
     on_focused(win: Window.ShellWindow) {
-        this.workspace_active.set(this.active_workspace(), win.entity);
-        scheduler.setForeground(win.meta);
+        if (!this.should_ignore_workspace(win.meta.get_monitor())) {
+            this.workspace_active.set(this.active_workspace(), win.entity);
+        }
 
         this.size_signals_unblock(win);
 
@@ -905,6 +884,7 @@ export class Ext extends Ecs.System<ExtEvent> {
                 is_attached &&
                 prev.actor_exists() &&
                 prev.name(this) !== win.name(this) &&
+                prev.meta.get_monitor() === win.meta.get_monitor() &&
                 prev.workspace_id() === win.workspace_id()
             ) {
                 if (prev.rect().contains(win.rect())) {
@@ -927,7 +907,6 @@ export class Ext extends Ecs.System<ExtEvent> {
                 `  name: ${win.name(this)},\n` +
                 `  rect: ${win.rect().fmt()},\n` +
                 `  workspace: ${win.workspace_id()},\n` +
-                `  xid: ${win.xid()},\n` +
                 `  stack: ${win.stack},\n`;
 
             if (this.auto_tiler) {
@@ -962,14 +941,52 @@ export class Ext extends Ecs.System<ExtEvent> {
     }
 
     show_border_on_focused() {
-        this.hide_all_borders();
         const focus = this.focus_window();
+        if (this.active_border_window && this.active_border_window !== focus) {
+            this.active_border_window.hide_border();
+        }
+        this.active_border_window = focus;
         if (focus) focus.show_border();
     }
 
     hide_all_borders() {
+        if (this.active_border_window) {
+            this.active_border_window.hide_border();
+            this.active_border_window = null;
+        }
         for (const win of this.windows.values()) {
             win.hide_border();
+        }
+    }
+
+    update_overlay_color() {
+        if (!this.overlay) return;
+        const color_value = this.settings.hint_color_rgba();
+        const gdk = new Gdk.RGBA();
+        const orig_overlay = 'rgba(53, 132, 228, 0.3)';
+        gdk.parse(color_value);
+
+        if (utils.is_dark(gdk.to_string())) {
+            gdk.parse(orig_overlay);
+        }
+
+        gdk.alpha = 0.3;
+        this.overlay.set_style(`background: ${gdk.to_string()}`);
+    }
+
+    update_styles() {
+        for (const win of this.windows.values()) {
+            win.update_border_style();
+        }
+        const focus = this.focus_window();
+        if (focus) {
+            focus.update_border_layout();
+            focus.show_border();
+        }
+        if (this.auto_tiler) {
+            for (const container of this.auto_tiler.forest.stacks.values()) {
+                container.update_style();
+            }
         }
     }
 
@@ -1297,7 +1314,7 @@ export class Ext extends Ecs.System<ExtEvent> {
     /** Moves the focused window across workspaces and displays */
     move_workspace(direction: Meta.DisplayDirection) {
         const win = this.focus_window();
-        if (!win) return;
+        if (!win || this.should_ignore_workspace(win.meta.get_monitor())) return;
 
         /** Move a window between workspaces */
         const workspace_move = (direction: Meta.MotionDirection) => {
@@ -1451,9 +1468,10 @@ export class Ext extends Ecs.System<ExtEvent> {
                     }
 
                     const [cursor, monitor] = this.cursor_status();
+                    const ws = this.should_ignore_workspace(monitor) ? 0 : workspace;
 
                     let attach_to = null;
-                    for (const found of this.windows_at_pointer(cursor, monitor, workspace)) {
+                    for (const found of this.windows_at_pointer(cursor, monitor, ws)) {
                         if (found != win && this.auto_tiler.attached.contains(found.entity)) {
                             attach_to = found;
                             break;
@@ -1463,7 +1481,7 @@ export class Ext extends Ecs.System<ExtEvent> {
                     const fork = this.auto_tiler.get_parent_fork(entity);
                     if (!fork) return true;
 
-                    let windowless = this.auto_tiler.largest_on_workspace(this, monitor, workspace) === null;
+                    let windowless = this.auto_tiler.largest_on_workspace(this, monitor, ws) === null;
 
                     if (attach_to === null) {
                         if (fork.left.inner.kind === 2 && fork.right?.inner.kind === 2) {
@@ -1495,7 +1513,7 @@ export class Ext extends Ecs.System<ExtEvent> {
                         return true;
                     }
 
-                    const result = monitor_attachment ? null : auto_tiler.cursor_placement(this, area, cursor);
+                    const result = monitor_attachment ? null : auto_tiler.cursor_placement(area, cursor);
 
                     if (!result) {
                         this.overlay.x = area.x;
@@ -1670,24 +1688,6 @@ export class Ext extends Ecs.System<ExtEvent> {
         this.unset_grab_op();
     }
 
-    on_show_window_titles() {
-        const show_title = this.settings.show_title();
-
-        if (indicator) {
-            indicator.toggle_titles.setToggleState(show_title);
-        }
-
-        for (const window of this.windows.values()) {
-            if (window.is_client_decorated()) continue;
-
-            if (show_title) {
-                window.decoration_show(this);
-            } else {
-                window.decoration_hide(this);
-            }
-        }
-    }
-
     on_smart_gap() {
         if (this.auto_tiler) {
             const smart_gaps = this.settings.smart_gaps();
@@ -1762,7 +1762,13 @@ export class Ext extends Ecs.System<ExtEvent> {
         function window_move(ext: Ext, entity: Entity, ws: WorkspaceID) {
             if (change_workspace) {
                 const window = ext.windows.get(entity);
-                if (!window || !window.actor_exists() || window.meta.is_on_all_workspaces()) return;
+                if (
+                    !window ||
+                    !window.actor_exists() ||
+                    window.meta.is_on_all_workspaces() ||
+                    ext.should_ignore_workspace(window.meta.get_monitor())
+                )
+                    return;
 
                 ext.size_signals_block(window);
                 window.meta.change_workspace_by_index(ws, false);
@@ -1772,6 +1778,7 @@ export class Ext extends Ecs.System<ExtEvent> {
 
         if (this.auto_tiler) {
             for (const [entity, monitor] of this.auto_tiler.forest.toplevel.values()) {
+                if (this.should_ignore_workspace(monitor[0])) continue;
                 if (condition(monitor[1])) {
                     const value = modify(monitor[1]);
                     monitor[1] = value;
@@ -1814,6 +1821,8 @@ export class Ext extends Ecs.System<ExtEvent> {
                     continue;
                 }
 
+                if (this.should_ignore_workspace(window.meta.get_monitor())) continue;
+
                 const ws = window.workspace_id();
                 if (condition(ws)) {
                     window_move(this, entity, modify(ws));
@@ -1832,18 +1841,23 @@ export class Ext extends Ecs.System<ExtEvent> {
     }
 
     restack() {
-        // NOTE: Workaround for GNOME Shell showing our hidden windows on a workspace switch
-        let attempts = 0;
-        GLib.timeout_add(GLib.PRIORITY_LOW, 50, () => {
+        if (!this.auto_tiler) return;
+
+        let has_stacks = false;
+        for (const container of this.auto_tiler.forest.stacks.values()) {
+            has_stacks = true;
+            container.restack();
+        }
+
+        if (!has_stacks) return;
+
+        GLib.idle_add(GLib.PRIORITY_LOW, () => {
             if (this.auto_tiler) {
                 for (const container of this.auto_tiler.forest.stacks.values()) {
                     container.restack();
                 }
             }
-
-            let x = attempts;
-            attempts += 1;
-            return x < 10;
+            return false;
         });
     }
 
@@ -1909,16 +1923,23 @@ export class Ext extends Ecs.System<ExtEvent> {
             switch (key) {
                 case 'active-hint':
                     if (indicator) indicator.toggle_active.setToggleState(this.settings.active_hint());
-
                     this.show_border_on_focused();
+                    break;
+                case 'active-hint-border-radius':
+                case 'active-hint-border-width':
+                    if (indicator) indicator.sync_entries();
+                    this.update_styles();
+                    break;
+                case 'hint-color-rgba':
+                    this.update_overlay_color();
+                    this.update_styles();
+                    break;
                 case 'gap-inner':
+                    if (indicator) indicator.sync_entries();
                     this.on_gap_inner();
                     break;
                 case 'gap-outer':
                     this.on_gap_outer();
-                    break;
-                case 'show-title':
-                    this.on_show_window_titles();
                     break;
                 case 'smart-gaps':
                     this.on_smart_gap();
@@ -1930,6 +1951,7 @@ export class Ext extends Ecs.System<ExtEvent> {
                     } else {
                         _hide_skip_taskbar_windows();
                     }
+                    break;
             }
         });
 
@@ -2040,24 +2062,13 @@ export class Ext extends Ecs.System<ExtEvent> {
             this.register({ tag: 3, window });
         });
 
-        if (GNOME_VERSION?.startsWith('3.')) {
-            this.connect(display, 'grab-op-begin', (_, _display, win, op) => {
-                this.on_grab_start(win, op);
-            });
+        this.connect(display, 'grab-op-begin', (_display, win, op) => {
+            this.on_grab_start(win, op);
+        });
 
-            this.connect(display, 'grab-op-end', (_, _display, win, op) => {
-                this.register_fn(() => this.on_grab_end(win, op));
-            });
-        } else {
-            // GNOME 40 removed the first argument of the callback
-            this.connect(display, 'grab-op-begin', (_display, win, op) => {
-                this.on_grab_start(win, op);
-            });
-
-            this.connect(display, 'grab-op-end', (_display, win, op) => {
-                this.register_fn(() => this.on_grab_end(win, op));
-            });
-        }
+        this.connect(display, 'grab-op-end', (_display, win, op) => {
+            this.register_fn(() => this.on_grab_end(win, op));
+        });
 
         this.connect(overview, 'window-drag-begin', (_, win) => {
             this.on_grab_start(win, 1);
@@ -2160,10 +2171,6 @@ export class Ext extends Ecs.System<ExtEvent> {
     /** Switch to a workspace by its index */
     switch_to_workspace(id: number) {
         this.workspace_by_id(id)?.activate(global.get_current_time());
-    }
-
-    stop_launcher_services() {
-        this.window_search.stop_services(this);
     }
 
     tab_list(tablist: number, workspace: Meta.Workspace | null): Array<Window.ShellWindow> {
@@ -2619,7 +2626,8 @@ export class Ext extends Ecs.System<ExtEvent> {
 
     /// Returns the tilable window(s) that the mouse pointer is currently hovering above.
     *windows_at_pointer(cursor: Rectangle, monitor: number, workspace: number): IterableIterator<Window.ShellWindow> {
-        for (const entity of this.monitors.find((m) => m[0] == monitor && m[1] == workspace)) {
+        const ws = this.should_ignore_workspace(monitor) ? 0 : workspace;
+        for (const entity of this.monitors.find((m) => m[0] == monitor && m[1] == ws)) {
             let window = this.windows.with(entity, (window) => {
                 return window.is_tilable(this) && window.rect().contains(cursor) ? window : null;
             });
@@ -2649,7 +2657,7 @@ export class Ext extends Ecs.System<ExtEvent> {
             : [this.active_monitor(), this.active_workspace()];
 
         id[0] = Math.max(0, id[0]);
-        id[1] = Math.max(0, id[1]);
+        id[1] = this.should_ignore_workspace(id[0]) ? 0 : Math.max(0, id[1]);
 
         return id;
     }
@@ -2733,9 +2741,7 @@ export default class PopShellExtension extends Extension {
             ext.injections_remove();
             ext.signals_remove();
             ext.exit_modes();
-            ext.stop_launcher_services();
             ext.hide_all_borders();
-            ext.window_search.remove_injections();
 
             layoutManager.removeChrome(ext.overlay);
 

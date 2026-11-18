@@ -79,9 +79,18 @@ export const SKIPTASKBAR_EXCEPTIONS: Array<WindowRule> = [
     { class: 'plank' },
 ];
 
-export interface FloatRule {
-    class?: string;
-    title?: string;
+interface CompiledRule {
+    class_re: RegExp | null;
+    title_re: RegExp | null;
+    disabled: boolean;
+}
+
+function compile_rules(rules: Array<FloatRule>): Array<CompiledRule> {
+    return rules.map((rule) => ({
+        class_re: rule.class ? new RegExp(rule.class, 'i') : null,
+        title_re: rule.title ? new RegExp(rule.title, 'i') : null,
+        disabled: Boolean(rule.disabled),
+    }));
 }
 
 export class Config {
@@ -96,6 +105,14 @@ export class Config {
 
     /** Logs window details on focus of window */
     log_on_focus: boolean = false;
+
+    private compiled_float: Array<CompiledRule> = compile_rules(DEFAULT_FLOAT_RULES);
+    private compiled_skiptaskbar: Array<CompiledRule> = compile_rules(SKIPTASKBAR_EXCEPTIONS);
+
+    private recompile() {
+        this.compiled_float = compile_rules(this.float.concat(DEFAULT_FLOAT_RULES));
+        this.compiled_skiptaskbar = compile_rules(this.skiptaskbarhidden.concat(SKIPTASKBAR_EXCEPTIONS));
+    }
 
     /** Add a floating exception which matches by wm_class */
     add_app_exception(wmclass: string) {
@@ -118,45 +135,25 @@ export class Config {
     }
 
     window_shall_float(wclass: string, title: string): boolean {
-        for (const rule of this.float.concat(DEFAULT_FLOAT_RULES)) {
-            if (rule.class) {
-                if (!new RegExp(rule.class, 'i').test(wclass)) {
-                    continue;
-                }
-            }
-
-            if (rule.title) {
-                if (!new RegExp(rule.title, 'i').test(title)) {
-                    continue;
-                }
-            }
-
-            return rule.disabled ? false : true;
+        for (const rule of this.compiled_float) {
+            if (rule.class_re && !rule.class_re.test(wclass)) continue;
+            if (rule.title_re && !rule.title_re.test(title)) continue;
+            return !rule.disabled;
         }
 
         return false;
     }
 
     skiptaskbar_shall_hide(meta_window: any) {
+        if (!meta_window.is_skip_taskbar()) return false;
+
         let wmclass = meta_window.get_wm_class();
         let wmtitle = meta_window.get_title();
 
-        if (!meta_window.is_skip_taskbar()) return false;
-
-        for (const rule of this.skiptaskbarhidden.concat(SKIPTASKBAR_EXCEPTIONS)) {
-            if (rule.class) {
-                if (!new RegExp(rule.class, 'i').test(wmclass)) {
-                    continue;
-                }
-            }
-
-            if (rule.title) {
-                if (!new RegExp(rule.title, 'i').test(wmtitle)) {
-                    continue;
-                }
-            }
-
-            return rule.disabled ? false : true;
+        for (const rule of this.compiled_skiptaskbar) {
+            if (rule.class_re && !rule.class_re.test(wmclass)) continue;
+            if (rule.title_re && !rule.title_re.test(wmtitle)) continue;
+            return !rule.disabled;
         }
 
         return false;
@@ -167,11 +164,12 @@ export class Config {
 
         if (conf.tag === 0) {
             let c = conf.value;
-            this.float = c.float;
-            this.log_on_focus = c.log_on_focus;
+            this.float = c.float || [];
+            this.log_on_focus = Boolean(c.log_on_focus);
         } else {
             log(`error loading conf: ${conf.why}`);
         }
+        this.recompile();
     }
 
     rule_disabled(rule: FloatRule): boolean {
@@ -184,8 +182,21 @@ export class Config {
         return false;
     }
 
+    sync_to_disk() {
+        this.recompile();
+        Config.write(this.to_json());
+    }
+
     to_json(): string {
-        return JSON.stringify(this, set_to_json, 2);
+        return JSON.stringify(
+            {
+                float: this.float,
+                skiptaskbarhidden: this.skiptaskbarhidden,
+                log_on_focus: this.log_on_focus,
+            },
+            set_to_json,
+            2,
+        );
     }
 
     toggle_system_exception(wmclass: string | undefined, wmtitle: string | undefined, disabled: boolean) {
@@ -294,10 +305,6 @@ export class Config {
         } catch (why) {
             return { tag: 1, why: `failed to write to config: ${why}` };
         }
-    }
-
-    sync_to_disk() {
-        Config.write(this.to_json());
     }
 }
 

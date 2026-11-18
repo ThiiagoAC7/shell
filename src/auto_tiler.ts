@@ -325,6 +325,7 @@ export class AutoTiler {
     }
 
     largest_on_workspace(ext: Ext, monitor: number, workspace: number): null | ShellWindow {
+        if (ext.should_ignore_workspace(monitor)) workspace = 0;
         const workspace_id: [number, number] = [monitor, workspace];
         const toplevel = this.forest.find_toplevel(workspace_id);
         if (toplevel) {
@@ -334,16 +335,9 @@ export class AutoTiler {
         return null;
     }
 
-    /** Performed when a window that has been dropped is destined to be tiled
-     *
-     * ## Implementation Notes
-     *
-     * - If the window is dropped onto a window, tile onto it
-     * - If no window is present, tile onto the monitor
-     */
     on_drop(ext: Ext, win: ShellWindow, via_overview: boolean = false) {
         const [cursor, monitor] = ext.cursor_status();
-        const workspace = ext.active_workspace();
+        const workspace = ext.should_ignore_workspace(monitor) ? 0 : ext.active_workspace();
 
         if (win.rect().contains(cursor)) {
             via_overview = false;
@@ -411,7 +405,7 @@ export class AutoTiler {
                 ? fork.area
                 : attach_to.meta.get_frame_rect();
 
-        let placement: null | MoveBy = cursor_placement(ext, attach_area, cursor);
+        const placement = cursor_placement(attach_area, cursor);
         const stack = ext.auto_tiler?.find_stack(attach_to.entity);
 
         const matching_stack = win.stack !== null && win.stack === attach_to.stack;
@@ -429,49 +423,40 @@ export class AutoTiler {
             this.tile(ext, fork, fork.area);
         };
 
-        if (placement) {
-            const direction =
-                placement.orientation === lib.Orientation.HORIZONTAL
-                    ? placement.swap
-                        ? Left
-                        : Right
-                    : placement.swap
-                    ? Up
-                    : Down;
+        const direction =
+            placement.orientation === lib.Orientation.HORIZONTAL
+                ? placement.swap
+                    ? Left
+                    : Right
+                : placement.swap
+                ? Up
+                : Down;
 
-            if (stack) {
-                if (matching_stack) {
-                    ext.tiler.move_from_stack(ext, stack, win, direction, true);
-                    return true;
-                } else if (attach_to.stack !== null) {
-                    const onto_stack = ext.auto_tiler?.find_stack(attach_to.entity);
-                    if (onto_stack) {
-                        if (is_sibling && win.stack === null) {
-                            swap(placement.orientation, direction);
-                            return true;
-                        } else {
-                            ext.tiler.move_alongside_stack(ext, onto_stack, win, direction);
-                        }
-
+        if (stack) {
+            if (matching_stack) {
+                ext.tiler.move_from_stack(ext, stack, win, direction, true);
+                return true;
+            } else if (attach_to.stack !== null) {
+                const onto_stack = ext.auto_tiler?.find_stack(attach_to.entity);
+                if (onto_stack) {
+                    if (is_sibling && win.stack === null) {
+                        swap(placement.orientation, direction);
                         return true;
+                    } else {
+                        ext.tiler.move_alongside_stack(ext, onto_stack, win, direction);
                     }
-                }
-            } else if (is_sibling && win.stack === null) {
-                swap(placement.orientation, direction);
-                return true;
-            } else if (fork.is_toplevel && fork.right === null) {
-                this.detach_window(ext, win.entity);
-                this.attach_to_window(ext, attach_to, win, placement);
-                swap(placement.orientation, direction);
-                return true;
-            }
-        } else if (matching_stack) {
-            this.tile(ext, fork, fork.area);
-            return true;
-        } else {
-            if (attach_to.stack === null) this.create_stack(ext, attach_to);
 
-            placement = { auto: 0 };
+                    return true;
+                }
+            }
+        } else if (is_sibling && win.stack === null) {
+            swap(placement.orientation, direction);
+            return true;
+        } else if (fork.is_toplevel && fork.right === null) {
+            this.detach_window(ext, win.entity);
+            this.attach_to_window(ext, attach_to, win, placement);
+            swap(placement.orientation, direction);
+            return true;
         }
 
         this.detach_window(ext, win.entity);
@@ -735,26 +720,20 @@ export class AutoTiler {
     }
 }
 
-/** Enables deriving the orientation that a window will be attached by the mouse position.
- *
- * A null indicates that the window should be stacked
- */
-export function cursor_placement(ext: Ext, area: Rectangular, cursor: Rectangular): null | MoveByCursor {
-    const { LEFT, RIGHT, TOP, BOTTOM } = geom.Side;
+export function cursor_placement(area: Rectangular, cursor: Rectangular): MoveByCursor {
+    const { LEFT, RIGHT, TOP } = geom.Side;
     const { HORIZONTAL, VERTICAL } = lib.Orientation;
 
-    const [, side] = geom.nearest_side(ext, [cursor.x, cursor.y], area);
+    const [, side] = geom.nearest_side([cursor.x, cursor.y], area);
 
-    let res: null | [lib.Orientation, boolean] =
+    const [orientation, swap]: [lib.Orientation, boolean] =
         side === LEFT
             ? [HORIZONTAL, true]
             : side === RIGHT
             ? [HORIZONTAL, false]
             : side === TOP
             ? [VERTICAL, true]
-            : side === BOTTOM
-            ? [VERTICAL, false]
-            : null;
+            : [VERTICAL, false];
 
-    return res ? { orientation: res[0], swap: res[1] } : null;
+    return { orientation, swap };
 }

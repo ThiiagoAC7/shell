@@ -22,15 +22,13 @@ export class GLibExecutor<T> implements Executor<T> {
         if (this.#event_loop) return;
 
         this.#event_loop = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            let event = this.#events.pop();
-            if (event) system.run(event);
-
-            if (this.#events.length === 0) {
-                this.#event_loop = null;
-                return false;
+            while (this.#events.length > 0) {
+                const next = this.#events.pop();
+                if (next) system.run(next);
             }
 
-            return true;
+            this.#event_loop = null;
+            return false;
         });
     }
 }
@@ -72,8 +70,8 @@ export class OnceExecutor<X, T extends Iterable<X>> {
 
 export class ChannelExecutor<X> {
     #channel: Array<X> = new Array();
-
     #signal: null | number = null;
+    #apply: ((v: X) => boolean) | null = null;
 
     clear() {
         this.#channel.splice(0);
@@ -85,19 +83,34 @@ export class ChannelExecutor<X> {
 
     send(v: X) {
         this.#channel.push(v);
+        this.#wake();
     }
 
-    start(delay: number, apply: (v: X) => boolean) {
+    start(_delay: number, apply: (v: X) => boolean) {
         this.stop();
+        this.#apply = apply;
+        if (this.#channel.length > 0) {
+            this.#wake();
+        }
+    }
 
-        this.#signal = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
-            const e = this.#channel.shift();
+    #wake() {
+        if (this.#signal !== null || !this.#apply) return;
 
-            return typeof e === 'undefined' ? true : apply(e);
+        this.#signal = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            while (this.#channel.length > 0 && this.#apply) {
+                const e = this.#channel.shift();
+                if (typeof e !== 'undefined') this.#apply(e);
+            }
+            this.#signal = null;
+            return false;
         });
     }
 
     stop() {
-        if (this.#signal !== null) GLib.source_remove(this.#signal);
+        if (this.#signal !== null) {
+            GLib.source_remove(this.#signal);
+            this.#signal = null;
+        }
     }
 }

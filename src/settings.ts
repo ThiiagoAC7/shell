@@ -15,6 +15,9 @@ interface Settings extends GObject.Object {
     get_string(key: string): string;
     set_string(key: string, value: string): void;
 
+    get_strv(key: string): string[];
+    set_strv(key: string, value: string[]): void;
+
     bind(key: string, object: GObject.Object, property: string, flags: any): void;
 }
 
@@ -51,19 +54,17 @@ function settings_new_schema(schema: string): Settings {
 
 const ACTIVE_HINT = 'active-hint';
 const ACTIVE_HINT_BORDER_RADIUS = 'active-hint-border-radius';
-const STACKING_WITH_MOUSE = 'stacking-with-mouse';
+const ACTIVE_HINT_BORDER_WIDTH = 'active-hint-border-width';
 const COLUMN_SIZE = 'column-size';
 const EDGE_TILING = 'edge-tiling';
-const FULLSCREEN_LAUNCHER = 'fullscreen-launcher';
 const GAP_INNER = 'gap-inner';
 const GAP_OUTER = 'gap-outer';
 const ROW_SIZE = 'row-size';
-const SHOW_TITLE = 'show-title';
 const SMART_GAPS = 'smart-gaps';
 const SNAP_TO_GRID = 'snap-to-grid';
 const TILE_BY_DEFAULT = 'tile-by-default';
 const HINT_COLOR_RGBA = 'hint-color-rgba';
-const DEFAULT_RGBA_COLOR = 'rgba(251, 184, 108, 1)'; //pop-orange
+const DEFAULT_RGBA_COLOR = 'rgba(251, 184, 108, 1)';
 const LOG_LEVEL = 'log-level';
 const SHOW_SKIPTASKBAR = 'show-skip-taskbar';
 const MOUSE_CURSOR_FOLLOWS_ACTIVE_WINDOW = 'mouse-cursor-follows-active-window';
@@ -76,8 +77,6 @@ export class ExtensionSettings {
     mutter: Settings | null = settings_new_id('org.gnome.mutter');
     shell: Settings | null = settings_new_id('org.gnome.shell.extensions.user-theme');
 
-    // Getters
-
     active_hint(): boolean {
         return this.ext.get_boolean(ACTIVE_HINT);
     }
@@ -86,8 +85,8 @@ export class ExtensionSettings {
         return this.ext.get_uint(ACTIVE_HINT_BORDER_RADIUS);
     }
 
-    stacking_with_mouse(): boolean {
-        return this.ext.get_boolean(STACKING_WITH_MOUSE);
+    active_hint_border_width(): number {
+        return this.ext.get_uint(ACTIVE_HINT_BORDER_WIDTH);
     }
 
     column_size(): number {
@@ -96,10 +95,6 @@ export class ExtensionSettings {
 
     dynamic_workspaces(): boolean {
         return this.mutter ? this.mutter.get_boolean('dynamic-workspaces') : false;
-    }
-
-    fullscreen_launcher(): boolean {
-        return this.ext.get_boolean(FULLSCREEN_LAUNCHER);
     }
 
     gap_inner(): number {
@@ -138,10 +133,6 @@ export class ExtensionSettings {
         return this.ext.get_uint(ROW_SIZE);
     }
 
-    show_title(): boolean {
-        return this.ext.get_boolean(SHOW_TITLE);
-    }
-
     smart_gaps(): boolean {
         return this.ext.get_boolean(SMART_GAPS);
     }
@@ -178,8 +169,6 @@ export class ExtensionSettings {
         return this.ext.get_uint(MAX_WINDOW_WIDTH);
     }
 
-    // Setters
-
     set_active_hint(set: boolean) {
         this.ext.set_boolean(ACTIVE_HINT, set);
     }
@@ -188,8 +177,8 @@ export class ExtensionSettings {
         this.ext.set_uint(ACTIVE_HINT_BORDER_RADIUS, set);
     }
 
-    set_stacking_with_mouse(set: boolean) {
-        this.ext.set_boolean(STACKING_WITH_MOUSE, set);
+    set_active_hint_border_width(set: number) {
+        this.ext.set_uint(ACTIVE_HINT_BORDER_WIDTH, set);
     }
 
     set_column_size(size: number) {
@@ -198,10 +187,6 @@ export class ExtensionSettings {
 
     set_edge_tiling(enable: boolean) {
         this.mutter?.set_boolean(EDGE_TILING, enable);
-    }
-
-    set_fullscreen_launcher(enable: boolean) {
-        this.ext.set_boolean(FULLSCREEN_LAUNCHER, enable);
     }
 
     set_gap_inner(gap: number) {
@@ -224,10 +209,6 @@ export class ExtensionSettings {
 
     set_row_size(size: number) {
         this.ext.set_uint(ROW_SIZE, size);
-    }
-
-    set_show_title(set: boolean) {
-        this.ext.set_boolean(SHOW_TITLE, set);
     }
 
     set_smart_gaps(set: boolean) {

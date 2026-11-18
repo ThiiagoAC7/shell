@@ -1,5 +1,3 @@
-import * as Utils from './utils.js';
-
 import type { Ext } from './extension.js';
 
 import Clutter from 'gi://Clutter';
@@ -14,22 +12,23 @@ import {
 } from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { Button } from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import GLib from 'gi://GLib';
-import { spawn } from 'resource:///org/gnome/shell/misc/util.js';
 import { get_current_path } from './paths.js';
-// import * as Settings from './settings.js';
 
 export class Indicator {
     button: any;
     appearances: any;
 
     toggle_tiled: any;
-    toggle_titles: null | any;
     toggle_active: any;
+    border_width: any;
     border_radius: any;
-
     entry_gaps: any;
 
+    private ext: Ext;
+    private syncing: boolean = false;
+
     constructor(ext: Ext) {
+        this.ext = ext;
         this.button = new Button(0.0, _('Pop Shell Settings'));
 
         const path = get_current_path();
@@ -63,9 +62,23 @@ export class Indicator {
         });
 
         this.entry_gaps = number_entry(_('Gaps'), ext.settings.gap_inner(), (value) => {
+            if (this.syncing) return;
             ext.settings.set_gap_inner(value);
             ext.settings.set_gap_outer(value);
         });
+
+        this.border_width = number_entry(
+            _('Active Border Width'),
+            {
+                value: ext.settings.active_hint_border_width(),
+                min: 0,
+                max: 30,
+            },
+            (value) => {
+                if (this.syncing) return;
+                ext.settings.set_active_hint_border_width(value);
+            },
+        );
 
         this.border_radius = number_entry(
             _('Active Border Radius'),
@@ -75,6 +88,7 @@ export class Indicator {
                 max: 30,
             },
             (value) => {
+                if (this.syncing) return;
                 ext.settings.set_active_hint_border_radius(value);
             },
         );
@@ -87,18 +101,19 @@ export class Indicator {
         bm.addMenuItem(settings_button(bm));
         bm.addMenuItem(menu_separator(''));
 
-        if (!Utils.is_wayland()) {
-            this.toggle_titles = show_title(ext);
-            bm.addMenuItem(this.toggle_titles);
-        }
-
         bm.addMenuItem(this.toggle_active);
+        bm.addMenuItem(this.border_width);
         bm.addMenuItem(this.border_radius);
-
-        // CSS Selector
         bm.addMenuItem(color_selector(ext, bm));
-
         bm.addMenuItem(this.entry_gaps);
+    }
+
+    sync_entries() {
+        this.syncing = true;
+        this.border_width?._entry?.clutter_text?.set_text(String(this.ext.settings.active_hint_border_width()));
+        this.border_radius?._entry?.clutter_text?.set_text(String(this.ext.settings.active_hint_border_radius()));
+        this.entry_gaps?._entry?.clutter_text?.set_text(String(this.ext.settings.gap_inner()));
+        this.syncing = false;
     }
 
     destroy() {
@@ -110,21 +125,17 @@ function menu_separator(text: any): any {
     return new PopupSeparatorMenuItem(text);
 }
 
+function open_preferences(menu: any) {
+    try {
+        globalThis.popShellExtension?.openPreferences();
+    } catch (_) {}
+    menu.close();
+}
+
 function settings_button(menu: any): any {
-    let item = new PopupMenuItem(_('View All'));
-    item.connect('activate', () => {
-        let path: string | null = GLib.find_program_in_path('pop-shell-shortcuts');
-        if (path) {
-            spawn([path]);
-        } else {
-            spawn(['xdg-open', 'https://support.system76.com/articles/pop-keyboard-shortcuts/']);
-        }
-
-        menu.close();
-    });
-
+    let item = new PopupMenuItem(_('Settings & Shortcuts'));
+    item.connect('activate', () => open_preferences(menu));
     item.label.get_clutter_text().set_margin_left(12);
-
     return item;
 }
 
@@ -159,16 +170,7 @@ function shortcuts(menu: any): any {
 
     let item = new PopupBaseMenuItem();
     item.add_child(widget);
-    item.connect('activate', () => {
-        let path: string | null = GLib.find_program_in_path('pop-shell-shortcuts');
-        if (path) {
-            spawn([path]);
-        } else {
-            spawn(['xdg-open', 'https://support.system76.com/articles/pop-keyboard-shortcuts/']);
-        }
-
-        menu.close();
-    });
+    item.connect('activate', () => open_preferences(menu));
 
     function create_label(text: string): any {
         return new St.Label({ text });
@@ -184,19 +186,9 @@ function shortcuts(menu: any): any {
     layout_manager.set_column_spacing(30);
     layout_manager.attach(create_label(_('Shortcuts')), 0, 0, 2, 1);
 
-    let launcher_shortcut = _('Super + /');
-    // const cosmic_settings = Settings.settings_new_id(
-    //   'org.gnome.shell.extensions.pop-cosmic'
-    // );
-    // if (cosmic_settings) {
-    //   if (cosmic_settings.get_enum('overlay-key-action') === 2) {
-    //     launcher_shortcut = _('Super');
-    //   }
-    // }
-
     [
-        [_('Launcher'), launcher_shortcut],
         [_('Navigate Windows'), _('Super + Arrow Keys')],
+        [_('Manage Window'), _('Super + Enter')],
         [_('Toggle Tiling'), _('Super + Y')],
     ].forEach((section, idx) => {
         let key = create_label(section[0]);
@@ -283,7 +275,8 @@ function number_entry(
         callback(parsed);
     });
 
-    const item = new PopupMenuItem(label);
+    const item: any = new PopupMenuItem(label);
+    item._entry = entry;
     item.label.get_clutter_text().set_x_expand(true);
     item.label.set_y_align(Clutter.ActorAlign.CENTER);
     item.add_child(entry);
@@ -298,14 +291,6 @@ function parse_number(text: string): number {
     }
 
     return number;
-}
-
-function show_title(ext: Ext): any {
-    const t = toggle(_('Show Window Titles'), ext.settings.show_title(), (toggle: any) => {
-        ext.settings.set_show_title(toggle.state);
-    });
-
-    return t;
 }
 
 function toggle(desc: string, active: boolean, connect: (toggle: any, state: boolean) => void): any {

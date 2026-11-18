@@ -180,8 +180,8 @@ export class Stack {
 
         let tab: Tab = { active, entity, signals: [], button: id, button_signal: null };
         let comp = this.tabs.length;
-        this.bind_hint_events(tab);
         this.tabs.push(tab);
+        this.update_tab_style(tab, comp);
         this.watch_signals(comp, id, window);
         this.widgets.tabs.add_child(button);
     }
@@ -328,35 +328,25 @@ export class Stack {
         return this.ext.windows.get(this.active)?.meta;
     }
 
-    private bind_hint_events(tab: Tab) {
-        let settings = this.ext.settings;
-        let button = this.buttons.get(tab.button);
-        if (button) {
-            let change_id = settings.ext.connect('changed', (_, key) => {
-                if (key === 'hint-color-rgba') {
-                    this.change_tab_color(tab);
-                }
-                return false;
-            });
-            button.connect('destroy', () => {
-                settings.ext.disconnect(change_id);
-            });
+    update_style() {
+        for (const [idx, tab] of this.tabs.entries()) {
+            this.update_tab_style(tab, idx);
         }
-        this.change_tab_color(tab);
     }
 
-    private change_tab_color(tab: Tab) {
+    private update_tab_style(tab: Tab, idx: number) {
         let settings = this.ext.settings;
         let button = this.buttons.get(tab.button);
         if (button) {
             let tab_color = '';
             if (Ecs.entity_eq(tab.entity, this.active)) {
                 let color_value = settings.hint_color_rgba();
-                tab_color = `background: ${color_value}; color: ${utils.is_dark(color_value) ? 'white' : 'black'}`;
+                tab_color = `${color_value}; color: ${utils.is_dark(color_value) ? 'white' : 'black'}`;
             } else {
-                tab_color = `background: ${INACTIVE_TAB_STYLE}`;
+                tab_color = `${INACTIVE_TAB_STYLE}`;
             }
-            button.set_style(tab_color);
+            const tab_border_radius = this.get_tab_border_radius(idx);
+            button.set_style(`background: ${tab_color}; border-radius: ${tab_border_radius};`);
         }
     }
 
