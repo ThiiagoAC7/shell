@@ -1,4 +1,4 @@
-# POP SHELL
+# MY POP SHELL
 
 stripped, personal fork of [pop-os/shell](https://github.com/pop-os/shell) for gnome 45-50
 (wayland).
