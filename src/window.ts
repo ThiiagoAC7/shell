@@ -8,6 +8,7 @@ import type { Ext } from './extension.js';
 import type { Rectangle } from './rectangle.js';
 import * as focus from './focus.js';
 
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -23,6 +24,8 @@ export class ShellWindow {
     known_workspace: number;
     grab: boolean = false;
     activate_after_move: boolean = false;
+    pending_move: Rectangle | null = null;
+    private pending_move_timeout: SignalID | null = null;
     ignore_detach: boolean = false;
     was_attached_to?: [Entity, boolean | number];
     destroying: boolean = false;
@@ -64,7 +67,36 @@ export class ShellWindow {
     }
 
     activate(move_mouse: boolean = true): void {
+        if (move_mouse && (this.pending_move !== null || this.ext.movements.contains(this.entity))) {
+            this.activate_after_move = true;
+            activate(this.ext, false, this.meta);
+            return;
+        }
+
         activate(this.ext, move_mouse, this.meta);
+    }
+
+    set_pending_move(rect: Rectangle) {
+        this.clear_pending_move();
+        this.pending_move = rect;
+        this.pending_move_timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+            this.pending_move_timeout = null;
+            const should_activate = this.activate_after_move;
+            this.activate_after_move = false;
+            this.pending_move = null;
+            if (should_activate && this.actor_exists() && this.ext.focus_window() === this) {
+                this.activate(true);
+            }
+            return false;
+        });
+    }
+
+    clear_pending_move() {
+        this.pending_move = null;
+        if (this.pending_move_timeout !== null) {
+            utils.source_remove(this.pending_move_timeout);
+            this.pending_move_timeout = null;
+        }
     }
 
     actor_exists(): boolean {
@@ -228,7 +260,7 @@ export class ShellWindow {
         let br = other.rect().clone();
 
         other.move(ext, ar);
-        this.move(ext, br, () => place_pointer_on(this.ext, this.meta));
+        this.move(ext, br, () => this.activate(true));
     }
 
     title(): string {
@@ -427,6 +459,15 @@ export class ShellWindow {
     }
 
     private window_changed() {
+        if (this.pending_move !== null && this.rect().intersects(this.pending_move)) {
+            const should_activate = this.activate_after_move;
+            this.activate_after_move = false;
+            this.clear_pending_move();
+            if (should_activate) {
+                this.activate(true);
+            }
+        }
+
         if (this.ext.focus_window() == this) {
             this.update_border_layout();
             this.show_border();

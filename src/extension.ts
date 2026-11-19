@@ -297,10 +297,19 @@ export class Ext extends Ecs.System<ExtEvent> {
                     actor.remove_all_transitions();
                     const { x, y, width, height } = movement;
 
+                    const before = Rect.Rectangle.from_meta(window.meta.get_frame_rect());
+                    const target = Rect.Rectangle.from_meta(movement);
+
+                    window.clear_pending_move();
                     window.meta.move_resize_frame(true, x, y, width, height);
 
+                    const after = Rect.Rectangle.from_meta(window.meta.get_frame_rect());
+                    if (!before.eq(target) && after.eq(before)) {
+                        window.set_pending_move(target);
+                    }
+
                     if (this.tiler.window && Ecs.entity_eq(this.tiler.window, window.entity)) {
-                        this.set_overlay(Rect.Rectangle.from_meta(movement));
+                        this.set_overlay(target);
                     }
 
                     const fork = this.auto_tiler?.get_parent_fork(window.entity);
@@ -476,6 +485,9 @@ export class Ext extends Ecs.System<ExtEvent> {
         };
 
         this.connect_meta(win, 'workspace-changed', () => {
+            if (this.focus_window() === win && !this.should_ignore_workspace(win.meta.get_monitor())) {
+                this.workspace_active.set(win.workspace_id(), win.entity);
+            }
             this.register(Events.window_event(win, WindowEvent.Workspace));
         });
 
@@ -746,6 +758,19 @@ export class Ext extends Ecs.System<ExtEvent> {
             };
 
             const workspace_id = this.active_workspace();
+            const active = this.workspace_active.get(workspace_id);
+            const active_win = active ? this.windows.get(active) : null;
+            if (
+                active_win &&
+                active_win.activate_after_move &&
+                !this.should_ignore_workspace(active_win.meta.get_monitor()) &&
+                active_win.meta.get_workspace()?.index() === workspace_id &&
+                !active_win.meta.minimized
+            ) {
+                activate_window(active_win);
+                return;
+            }
+
             const focused = this.focus_window();
             if (
                 focused &&
@@ -756,16 +781,13 @@ export class Ext extends Ecs.System<ExtEvent> {
                 return;
             }
 
-            const active = this.workspace_active.get(workspace_id);
-            if (active) {
-                const window = this.windows.get(active);
+            if (active_win) {
                 if (
-                    window &&
-                    !this.should_ignore_workspace(window.meta.get_monitor()) &&
-                    window.meta.get_workspace()?.index() == workspace_id &&
-                    !window.meta.minimized
+                    !this.should_ignore_workspace(active_win.meta.get_monitor()) &&
+                    active_win.meta.get_workspace()?.index() == workspace_id &&
+                    !active_win.meta.minimized
                 ) {
-                    activate_window(window);
+                    activate_window(active_win);
                     return;
                 }
             }
@@ -806,6 +828,7 @@ export class Ext extends Ecs.System<ExtEvent> {
         const stack = window.stack;
 
         window.destroying = true;
+        window.clear_pending_move();
 
         // Disconnect all signals on this window
         this.window_signals.take_with(win, (signals) => {
@@ -1320,6 +1343,10 @@ export class Ext extends Ecs.System<ExtEvent> {
                 this.workspace_window_move(win, prev_monitor, next_mon);
             }
 
+            if (!this.should_ignore_workspace(next_mon)) {
+                this.workspace_active.set(this.active_workspace(), win.entity);
+            }
+
             win.activate_after_move = true;
         }
     }
@@ -1745,11 +1772,20 @@ export class Ext extends Ecs.System<ExtEvent> {
             const id = this.workspace_id(win);
             const prev_id = this.monitors.get(win.entity);
             if (!prev_id || id[0] != prev_id[0] || id[1] != prev_id[1]) {
+                const was_focused = this.focus_window() === win || this.prev_focused[1] === win.entity;
                 win.ignore_detach = true;
                 this.monitors.insert(win.entity, id);
                 if (win.is_tilable(this)) {
                     this.auto_tiler.detach_window(this, win.entity);
                     this.auto_tiler.attach_to_workspace(this, win, id);
+                    if (was_focused) {
+                        if (!this.should_ignore_workspace(id[0])) {
+                            this.workspace_active.set(id[1], win.entity);
+                        }
+                        if (this.movements.contains(win.entity)) {
+                            win.activate_after_move = true;
+                        }
+                    }
                 }
             }
 
@@ -2155,6 +2191,10 @@ export class Ext extends Ecs.System<ExtEvent> {
         }
 
         this.tiler.queue.stop();
+
+        for (const window of this.windows.values()) {
+            window.clear_pending_move();
+        }
 
         this.signals.clear();
     }
