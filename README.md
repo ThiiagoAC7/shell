@@ -17,6 +17,14 @@ WARNING: AI was used to write and refactor parts of this fork.
 - fixed `maximize()` / `unmaximize()` signature for gnome 49+
 - added `active-hint-border-width` setting and rebuilt top-bar menu + preferences UI (color picker,
   border width/radius, floating exceptions, shortcuts)
+- stick windows entering a secondary monitor when mutter fails to (hotplug workaround, see below)
+
+## TODO
+
+- remove the `window-entered-monitor` `stick()` fallback in `src/extension.ts`
+  (`Ext.signals_attach()`) once mutter keeps a single primary logical monitor after hotplug. fixed
+  upstream in mutter 50.5 (!5228, plus !5254 in 50.6); ubuntu 26.04 is still on 50.1. on a fixed
+  mutter the fallback is a no-op, so this is cleanup, not a correctness fix.
 
 ## USAGE
 
