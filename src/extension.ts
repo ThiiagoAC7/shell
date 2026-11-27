@@ -2112,6 +2112,13 @@ export class Ext extends Ecs.System<ExtEvent> {
             this.register({ tag: 3, window });
         });
 
+        // mutter < 50.5 can report multiple primary monitors after hotplug
+        this.connect(display, 'window-entered-monitor', (_, monitor: number, window: Meta.Window) => {
+            if (this.should_ignore_workspace(monitor) && !window.is_on_all_workspaces()) {
+                window.stick();
+            }
+        });
+
         this.connect(display, 'grab-op-begin', (_display, win, op) => {
             this.on_grab_start(win, op);
         });
