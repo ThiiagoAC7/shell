@@ -2,6 +2,13 @@
 
 This document provides a guideline for testing and verifying the expected behaviors of the project. When a patch is ready for testing, the checklists may be copied and marked as they are proven to be working.
 
+## Automated tests
+
+- `make test` runs the strict TypeScript build and unit tests for display reconciliation, monitor migration, and sticky ownership.
+- `make test-shell` runs an isolated headless GNOME Shell with two virtual monitors. It creates browser, terminal, and PDF test windows on workspaces 1, 2, and 4, then checks repeated disconnect/reconnect cycles, workspace visibility, sticky state, and invalid-monitor assertions. It does not change the running session.
+
+Physical HDMI verification is still required for driver-specific hotplug timing and Mutter's dual-primary regression.
+
 ## Logs
 
 To begin watching logs, open a terminal with the following command:
@@ -70,8 +77,10 @@ Tasks for a tester to verify when approving a patch. Use complex window layouts 
 - [ ] Windows move across displays in adjustment mode with direction keys
 - [ ] Windows move across displays with the mouse
 - [ ] Changing the primary display moves the top bar. Window heights adjust on all monitors for the new position.
-- [ ] Unplug a display - windows from the display retile on a new workspace on the remaining display
-- [ ] Plug an additional display into a laptop - windows and workspaces don't changes
+- [ ] Unplug the primary HDMI display - its windows keep their workspace indices on the notebook, and secondary-screen windows move to the last unused workspace
+- [ ] Start with only the notebook connected, with browser on workspace 1, terminal on 2, and PDF on 4. Reconnect HDMI as primary. All three windows move to HDMI on their exact workspaces
+- [ ] After reconnecting, switch primary workspaces. Windows on HDMI are hidden on other workspaces, while windows intentionally left on the notebook remain visible
+- [ ] Move a window from the notebook to HDMI and back. Pop Shell removes only its own fallback sticky request and preserves user-requested sticky state
 - [ ] NOTE: Add vertical monitor layout test
 
 ### Launcher

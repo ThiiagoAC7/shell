@@ -19,7 +19,7 @@ PROJECTS = color_dialog floating_exceptions
 
 $(info UUID is "$(UUID)")
 
-.PHONY: all clean install zip-file
+.PHONY: all clean install zip-file test test-shell
 
 sources = src/*.ts *.css
 
@@ -34,6 +34,12 @@ configure:
 
 compile: $(sources) clean
 	env PROJECTS="$(PROJECTS)" ./scripts/transpile.sh
+
+test: compile
+	node --test tests/*.test.js
+
+test-shell: zip-file
+	timeout 90 dbus-run-session -- bash tests/shell/hotplug.sh "$(CURDIR)/$(UUID)_$(VERSION).zip"
 
 # Rebuild, install, reconfigure local settings, restart shell, and listen to journalctl logs
 debug: depcheck compile install configure enable restart-shell listen
