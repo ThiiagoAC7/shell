@@ -309,6 +309,7 @@ declare namespace Meta {
         maximize(): void;
         move_frame(user_op: boolean, x: number, y: number): void;
         move_resize_frame(user_op: boolean, x: number, y: number, w: number, h: number): boolean;
+        move_to_monitor(monitor: number): void;
         raise(): void;
         skip_taskbar: boolean;
         stick(): void;

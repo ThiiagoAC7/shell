@@ -157,23 +157,6 @@ export function async_process_ipc(argv: Array<string>): AsyncIPC | null {
     return { child, stdin, stdout, cancellable };
 }
 
-export function map_eq<K, V>(map1: Map<K, V>, map2: Map<K, V>) {
-    if (map1.size !== map2.size) {
-        return false;
-    }
-
-    let cmp;
-
-    for (let [key, val] of map1) {
-        cmp = map2.get(key);
-        if (cmp !== val || (cmp === undefined && !map2.has(key))) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 export function os_release(): null | string {
     const [ok, bytes] = GLib.file_get_contents('/etc/os-release');
     if (!ok) return null;

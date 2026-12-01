@@ -8,6 +8,7 @@ import * as Ecs from './ecs.js';
 import * as Lib from './lib.js';
 import * as node from './node.js';
 import * as Rect from './rectangle.js';
+import * as WindowMigration from './window_migration.js';
 import { ShellWindow } from './window.js';
 
 const XPOS = 0;
@@ -265,69 +266,77 @@ export class Fork {
     }
 
     migrate(ext: Ext, forest: Forest, area: Rectangle, monitor: number, workspace: number) {
-        if (ext.auto_tiler && this.is_toplevel) {
-            const primary = global.display.get_primary_monitor() === monitor;
+        if (!ext.auto_tiler || !this.is_toplevel) return;
 
-            this.monitor = monitor;
-            this.workspace = workspace;
-            this.on_primary_display = primary;
+        const primary = global.display.get_primary_monitor() === monitor;
+        const secondary = ext.should_ignore_workspace(monitor);
+        const blocked = new Array<ShellWindow>();
 
-            let blocked = new Array();
+        this.monitor = monitor;
+        this.workspace = workspace;
+        this.on_primary_display = primary;
 
-            forest.toplevel.set(forest.string_reps.get(this.entity) as string, [this.entity, [monitor, workspace]]);
+        const migrate_window = (window: ShellWindow) => {
+            ext.size_signals_block(window);
+            window.known_workspace = workspace;
+            ext.monitors.insert(window.entity, [monitor, workspace]);
+            WindowMigration.migrate_window(window.meta, monitor, workspace, secondary, () => {
+                ext.reconcile_window_stickiness(window.meta, monitor);
+            });
+            blocked.push(window);
+        };
 
-            for (const child of forest.iter(this.entity)) {
-                switch (child.inner.kind) {
-                    case 1:
-                        const cfork = forest.forks.get(child.inner.entity);
-                        if (!cfork) continue;
-                        cfork.workspace = workspace;
-                        cfork.monitor = monitor;
-                        cfork.on_primary_display = primary;
-                        break;
-                    case 2:
-                        let window = ext.windows.get(child.inner.entity);
-                        if (window) {
-                            ext.size_signals_block(window);
-                            window.reassignment = false;
-                            window.known_workspace = workspace;
-                            window.meta.change_workspace_by_index(workspace, true);
-                            ext.monitors.insert(window.entity, [monitor, workspace]);
-                            blocked.push(window);
-                        }
-                        break;
-                    case 3:
-                        for (const entity of child.inner.entities) {
-                            let stack = ext.auto_tiler.forest.stacks.get(child.inner.idx);
-                            if (stack) {
-                                stack.workspace = workspace;
-                            }
+        forest.toplevel.set(forest.string_reps.get(this.entity) as string, [this.entity, [monitor, workspace]]);
 
-                            let window = ext.windows.get(entity);
+        for (const child of forest.iter(this.entity)) {
+            switch (child.inner.kind) {
+                case 1:
+                    const cfork = forest.forks.get(child.inner.entity);
+                    if (!cfork) continue;
+                    cfork.workspace = workspace;
+                    cfork.monitor = monitor;
+                    cfork.on_primary_display = primary;
+                    break;
+                case 2:
+                    const window = ext.windows.get(child.inner.entity);
+                    if (window) migrate_window(window);
+                    break;
+                case 3:
+                    const stack = ext.auto_tiler.forest.stacks.get(child.inner.idx);
+                    if (stack) {
+                        stack.monitor = monitor;
+                        stack.workspace = workspace;
+                    }
 
-                            if (window) {
-                                ext.size_signals_block(window);
-                                window.known_workspace = workspace;
-                                window.meta.change_workspace_by_index(workspace, true);
-                                ext.monitors.insert(window.entity, [monitor, workspace]);
-                                blocked.push(window);
-                            }
-                        }
-                }
+                    for (const entity of child.inner.entities) {
+                        const window = ext.windows.get(entity);
+                        if (window) migrate_window(window);
+                    }
             }
+        }
 
-            area.x += ext.gap_outer;
-            area.y += ext.gap_outer;
-            area.width -= ext.gap_outer * 2;
-            area.height -= ext.gap_outer * 2;
+        const target_area = area.clone();
+        this.smart_gapped = ext.settings.smart_gaps() && this.right === null;
 
-            this.set_area(area.clone());
-            this.measure(forest, ext, area, forest.on_record());
-            forest.arrange(ext, workspace, true);
+        if (!this.smart_gapped) {
+            target_area.x += ext.gap_outer;
+            target_area.y += ext.gap_outer;
+            target_area.width -= ext.gap_outer * 2;
+            target_area.height -= ext.gap_outer * 2;
+        }
 
-            for (const window of blocked) {
-                ext.size_signals_unblock(window);
-            }
+        if (this.left.inner.kind === 2) {
+            const window = ext.windows.get(this.left.inner.entity);
+            if (window) window.smart_gapped = this.smart_gapped;
+        }
+
+        this.set_area(target_area.clone());
+        this.length_left = Math.round(this.prev_ratio * this.length());
+        this.measure(forest, ext, target_area, forest.on_record());
+        forest.arrange(ext, workspace, true);
+
+        for (const window of blocked) {
+            ext.size_signals_unblock(window);
         }
     }
 

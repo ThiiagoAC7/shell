@@ -30,8 +30,6 @@ export class ShellWindow {
     was_attached_to?: [Entity, boolean | number];
     destroying: boolean = false;
 
-    reassignment: boolean = false;
-
     smart_gapped: boolean = false;
 
     border: null | St.Bin = new St.Bin({
@@ -425,7 +423,10 @@ export class ShellWindow {
             const workspace = this.meta.get_workspace();
             if (workspace === null) return;
 
-            const screen = workspace.get_work_area_for_monitor(this.meta.get_monitor());
+            const monitor = this.meta.get_monitor();
+            if (monitor < 0 || monitor >= global.display.get_n_monitors()) return;
+
+            const screen = workspace.get_work_area_for_monitor(monitor);
             if (screen) {
                 width = Math.min(width, screen.x + screen.width);
                 height = Math.min(height, screen.y + screen.height);
@@ -518,8 +519,10 @@ export function activate(ext: Ext, move_mouse: boolean, win: Meta.Window) {
 
 function pointer_in_work_area(): boolean {
     const cursor = lib.cursor_rect();
-    const indice = global.display.get_current_monitor();
-    const mon = global.display.get_workspace_manager().get_active_workspace().get_work_area_for_monitor(indice);
+    const monitor = global.display.get_current_monitor();
+    if (monitor < 0 || monitor >= global.display.get_n_monitors()) return false;
+
+    const mon = global.display.get_workspace_manager().get_active_workspace().get_work_area_for_monitor(monitor);
 
     return mon ? cursor.intersects(mon) : false;
 }
