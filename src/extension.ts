@@ -28,6 +28,7 @@ import { Rectangle } from './rectangle.js';
 import type { Indicator } from './panel_settings.js';
 
 import { Fork } from './fork.js';
+import { StickyWindows } from './sticky_windows.js';
 
 const display = global.display;
 const wim = global.window_manager;
@@ -184,6 +185,9 @@ export class Ext extends Ecs.System<ExtEvent> {
     moved_by_mouse: boolean = false;
 
     private workareas_update: null | SignalID = null;
+
+    /** Tracks only sticky requests made by the Mutter hotplug fallback */
+    private sticky_windows = new StickyWindows<Meta.Window>();
 
     /** Record of misc. global objects and their attached signals */
     private signals: Map<GObject.Object, Array<SignalID>> = new Map();
@@ -824,6 +828,8 @@ export class Ext extends Ecs.System<ExtEvent> {
 
         const window = this.windows.get(win);
         if (!window) return;
+
+        this.sticky_windows.forget(window.meta);
 
         const stack = window.stack;
 
@@ -2114,9 +2120,7 @@ export class Ext extends Ecs.System<ExtEvent> {
 
         // mutter < 50.5 can report multiple primary monitors after hotplug
         this.connect(display, 'window-entered-monitor', (_, monitor: number, window: Meta.Window) => {
-            if (this.should_ignore_workspace(monitor) && !window.is_on_all_workspaces()) {
-                window.stick();
-            }
+            this.reconcile_window_stickiness(window, monitor);
         });
 
         this.connect(display, 'grab-op-begin', (_display, win, op) => {
@@ -2186,6 +2190,8 @@ export class Ext extends Ecs.System<ExtEvent> {
     }
 
     signals_remove() {
+        this.sticky_windows.restore();
+
         for (const [object, signals] of this.signals) {
             for (const signal of signals) {
                 object.disconnect(signal);
@@ -2349,6 +2355,10 @@ export class Ext extends Ecs.System<ExtEvent> {
 
     should_ignore_workspace(monitor: number): boolean {
         return this.settings.workspaces_only_on_primary() && monitor !== global.display.get_primary_monitor();
+    }
+
+    reconcile_window_stickiness(window: Meta.Window, monitor: number) {
+        this.sticky_windows.entered_monitor(window, this.should_ignore_workspace(monitor));
     }
 
     unset_grab_op() {

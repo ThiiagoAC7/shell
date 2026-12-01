@@ -313,6 +313,7 @@ declare namespace Meta {
         skip_taskbar: boolean;
         stick(): void;
         unmaximize(): void;
+        unstick(): void;
         unminimize(): void;
     }
 
